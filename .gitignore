@@ -1,0 +1,44 @@
+# Python & Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+ENV/
+*.egg-info/
+dist/
+build/
+
+# Jupyter / Checkpoints
+.ipynb_checkpoints
+
+# Chroma & SQLite databases
+.chroma_db/
+backend/.chroma_db/
+*.sqlite
+*.sqlite3
+*.db
+
+# Frontend & Node
+frontend/node_modules/
+frontend/dist/
+*.local
+
+# Environment variables & secrets
+.env
+.env.local
+
+# Logs & output files
+*.log
+*_log.txt
+phase*_output*.txt
+debug_*.txt
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

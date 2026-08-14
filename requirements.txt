@@ -1,0 +1,9 @@
+torch>=2.1.0
+torch-geometric>=2.5.0
+deepchem>=2.8.0
+dgl
+rdkit
+node2vec
+scikit-learn
+pandas
+numpy

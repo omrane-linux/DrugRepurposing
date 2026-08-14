@@ -1,0 +1,20 @@
+================================================================================
+NeoRepurpose — Explainable AI (XAI) Drug Repurposing Discovery Platform
+================================================================================
+
+[Short Description / GitHub About Section]
+An end-to-end Explainable AI (XAI) drug repurposing platform using Heterogeneous Graph Neural Networks (HeteroGNN), multi-hop biological reasoning path extraction, and interactive 3D cheminformatics on the PrimeKG biomedical knowledge graph.
+
+[Core Technical Highlights]
+• GNN Architecture: Multi-relational Heterogeneous Graph Neural Network (HeteroGNN) using PyTorch Geometric (PyG) with GAT / GraphSAGE message passing over Drug, Disease, and Protein/Gene nodes.
+• Explainable AI (XAI) Engine: Dynamic multi-hop pharmacological reasoning path extraction with mathematically grounded confidence scores & target protein attributions derived directly from embedding cosine similarities.
+• Automated MoA Generator: Natural language biomedical Mechanism of Action narrative generator detailing upstream receptor modulation and phenotypic alleviation pathways.
+• Cheminformatics & 3D Conformers: Real-time 3D molecular conformer generation via RDKit with embedded interactive 3Dmol.js rendering and animated carousels.
+• Graph Visualization & De-clustering: D3 force-directed physics engine with optimized repulsive charges and priority smart-labeling for seamless biological subgraph exploration.
+• Microservices Backend: High-throughput asynchronous FastAPI backend orchestrating Celery workers, Redis message brokers, PostgreSQL result persistence, and Neo4j graph database.
+• Frontend: React 18, Vite, Tailwind CSS v4, Glassmorphic UI design system, Recharts, and custom dark-mode scrollbars.
+• Deployment: Fully containerized with Docker & Docker Compose (6 microservices).
+
+[Tech Stack]
+Python 3.11 | PyTorch Geometric | FastAPI | Celery | Redis | PostgreSQL | Neo4j | RDKit | 3Dmol.js | React 18 | Vite | Tailwind CSS | Docker
+================================================================================
