@@ -56,13 +56,13 @@ services:
       - NEO4J_PASSWORD=adminpassword
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - MODEL_PATH=/app/model_artifacts/repurposing_gnn.pth
-      - GRAPH_PATH=/app/model_artifacts/hetero_graph.pt
-      - ID_MAP_PATH=/app/model_artifacts/id_maps.json
+      - MODEL_PATH=/app/models/repurposing_gnn_sage.pth
+      - GRAPH_PATH=/app/data/hetero_graph.pt
+      - ID_MAP_PATH=/app/data/id_maps.json
     volumes:
       - ./backend/app:/app/app
       - ./models:/app/models
-      - ./model_artifacts:/app/model_artifacts:ro
+      - ./data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -86,14 +86,13 @@ services:
       - NEO4J_PASSWORD=adminpassword
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - MODEL_PATH=/app/model_artifacts/repurposing_gnn.pth
-      - GRAPH_PATH=/app/model_artifacts/hetero_graph.pt
-      - ID_MAP_PATH=/app/model_artifacts/id_maps.json
+      - MODEL_PATH=/app/models/repurposing_gnn_sage.pth
+      - GRAPH_PATH=/app/data/hetero_graph.pt
+      - ID_MAP_PATH=/app/data/id_maps.json
     volumes:
       - ./backend/app:/app/app
       - ./models:/app/models
-      - ./model_artifacts:/app/model_artifacts:ro
-      - ./model_artifacts:/app/model_artifacts:ro
+      - ./data:/app/data
     depends_on:
       postgres:
         condition: service_healthy

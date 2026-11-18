@@ -5,11 +5,13 @@ import Dashboard from './pages/Dashboard';
 import PredictionNew from './pages/PredictionNew';
 import History from './pages/History';
 import DigitalTwin from './pages/DigitalTwin';
+import BlackoutController from './components/BlackoutController';
 
 function App() {
   return (
     <BrowserRouter>
       <Layout>
+        <BlackoutController />
         <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<Dashboard />} />

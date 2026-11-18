@@ -5,14 +5,19 @@ Dashboard & Digital Twin endpoints for:
 3. Featured molecules for 3D carousel
 """
 
+import os
+import pandas as pd
 from fastapi import APIRouter, Query, HTTPException, Depends
 from typing import Optional
 from sqlalchemy.orm import Session
 from app.database.neo4j import neo4j_db
 from app.database.postgres import get_db
 from app.models.history import PredictionHistory
+from app.services.blackout_manager import BlackoutManager
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
+
+DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "..", "data")
 
 
 @router.get("/stats")
@@ -44,7 +49,7 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
         pred_cnt = db.query(PredictionHistory).count()
     except Exception as e:
         print(f"Postgres prediction count error: {e}")
-        pred_cnt = 0
+        pred_cnt = len(BlackoutManager.get_wal_entries("save_prediction"))
 
     return {
         "total_drugs": drug_cnt,
@@ -59,12 +64,30 @@ def get_recent_discoveries(limit: int = Query(4, ge=1, le=20), db: Session = Dep
     """
     Returns real-time recent high-confidence repurposing discoveries from the database and Neo4j.
     """
-    entries = (
-        db.query(PredictionHistory)
-        .order_by(PredictionHistory.created_at.desc())
-        .limit(limit)
-        .all()
-    )
+    try:
+        entries = (
+            db.query(PredictionHistory)
+            .order_by(PredictionHistory.created_at.desc())
+            .limit(limit)
+            .all()
+        )
+    except Exception as e:
+        print(f"DB Error: {e}. Falling back to WAL.")
+        wal_entries = BlackoutManager.get_wal_entries("save_prediction")
+        entries = []
+        for w in wal_entries[:limit]:
+            class DummyEntry:
+                pass
+            de = DummyEntry()
+            de.id = w.get("id", -1)
+            de.drug_id = w.get("drug_id")
+            de.disease_id = w.get("disease_id")
+            de.prediction_score = w.get("prediction_score")
+            de.created_at = None
+            if w.get("created_at"):
+                from datetime import datetime
+                de.created_at = datetime.fromisoformat(w["created_at"])
+            entries.append(de)
 
     discoveries = []
     
@@ -152,14 +175,19 @@ def get_prediction_throughput(db: Session = Depends(get_db)):
     return {"throughput": timeline, "total_recorded": total_preds}
 
 
+import csv
+import os
+
+DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "..", "data")
+
 @router.get("/knowledge-graph")
 def get_knowledge_graph(limit: int = Query(50, ge=5, le=200)):
     """
-    Returns a subgraph of the Neo4j knowledge graph with drugs, diseases, proteins,
+    Returns a subgraph of the knowledge graph with drugs, diseases, proteins,
     and their relationships for the dashboard Knowledge Graph Explorer.
     """
-    session = neo4j_db.get_session()
     try:
+        session = neo4j_db.get_session()
         result = session.run("""
             MATCH (s)-[r]->(t)
             WITH s, r, t
@@ -197,9 +225,33 @@ def get_knowledge_graph(limit: int = Query(50, ge=5, le=200)):
                     "relationship": record["relationship"],
                 })
         
-        return {"nodes": list(nodes.values()), "links": links}
-    finally:
         session.close()
+        if nodes:
+            return {"nodes": list(nodes.values()), "links": links}
+    except Exception as e:
+        print(f"Neo4j get_knowledge_graph fallback: {e}")
+
+    # Fallback using kg.csv
+    kg_path = os.path.join(DATA_DIR, "kg.csv")
+    nodes = {}
+    links = []
+    if os.path.exists(kg_path):
+        with open(kg_path, mode="r", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for count, row in enumerate(reader):
+                if count >= limit:
+                    break
+                src_id, tgt_id = str(row["x_id"]), str(row["y_id"])
+                src_type, tgt_type = str(row["x_type"]).lower(), str(row["y_type"]).lower()
+                rel = str(row["display_relation"]).upper()
+                
+                if src_id not in nodes:
+                    nodes[src_id] = {"id": src_id, "name": str(row.get("x_name", src_id)), "type": src_type}
+                if tgt_id not in nodes:
+                    nodes[tgt_id] = {"id": tgt_id, "name": str(row.get("y_name", tgt_id)), "type": tgt_type}
+                links.append({"source": src_id, "target": tgt_id, "relationship": rel})
+            
+    return {"nodes": list(nodes.values()), "links": links}
 
 
 @router.get("/digital-twin-graph")
@@ -213,9 +265,8 @@ def get_digital_twin_graph(
     Comprehensive global graph query for the Digital Twin view with customizable
     node limit, entity filtering, and relationship filtering.
     """
-    session = neo4j_db.get_session()
     try:
-        # Build Cypher match condition
+        session = neo4j_db.get_session()
         rel_pattern = "[r]" if relationship_type == "all" else f"[r:{relationship_type}]"
         
         where_clauses = []
@@ -279,23 +330,66 @@ def get_digital_twin_graph(
                 "relationship": record["relationship"],
             })
             
-        # Attach degrees
+        session.close()
         for nid, node_data in nodes.items():
             node_data["degree"] = degree_map.get(nid, 1)
             
-        return {
-            "nodes": list(nodes.values()),
-            "links": links,
-            "stats": {
-                "total_nodes": len(nodes),
-                "total_edges": len(links),
-                "drugs": sum(1 for n in nodes.values() if n["type"] == "drug"),
-                "diseases": sum(1 for n in nodes.values() if n["type"] == "disease"),
-                "proteins": sum(1 for n in nodes.values() if n["type"] == "protein"),
+        if nodes:
+            return {
+                "nodes": list(nodes.values()),
+                "links": links,
+                "stats": {
+                    "total_nodes": len(nodes),
+                    "total_edges": len(links),
+                    "drugs": sum(1 for n in nodes.values() if n["type"] == "drug"),
+                    "diseases": sum(1 for n in nodes.values() if n["type"] == "disease"),
+                    "proteins": sum(1 for n in nodes.values() if n["type"] == "protein"),
+                }
             }
+    except Exception as e:
+        print(f"Neo4j digital-twin-graph fallback: {e}")
+
+    # Fallback to CSV
+    kg_path = os.path.join(DATA_DIR, "kg.csv")
+    nodes = {}
+    links = []
+    degree_map = {}
+    if os.path.exists(kg_path):
+        df = pd.read_csv(kg_path)
+        if entity_type != "all":
+            df = df[(df["x_type"].str.lower() == entity_type) | (df["y_type"].str.lower() == entity_type)]
+        if search_query:
+            sq = search_query.lower()
+            df = df[
+                df["x_name"].astype(str).str.lower().str.contains(sq) |
+                df["y_name"].astype(str).str.lower().str.contains(sq) |
+                df["x_id"].astype(str).str.lower().str.contains(sq) |
+                df["y_id"].astype(str).str.lower().str.contains(sq)
+            ]
+        for _, row in df.head(limit).iterrows():
+            src_id, tgt_id = str(row["x_id"]), str(row["y_id"])
+            degree_map[src_id] = degree_map.get(src_id, 0) + 1
+            degree_map[tgt_id] = degree_map.get(tgt_id, 0) + 1
+            if src_id not in nodes:
+                nodes[src_id] = {"id": src_id, "name": str(row.get("x_name", src_id)), "type": str(row["x_type"]).lower()}
+            if tgt_id not in nodes:
+                nodes[tgt_id] = {"id": tgt_id, "name": str(row.get("y_name", tgt_id)), "type": str(row["y_type"]).lower()}
+            links.append({"source": src_id, "target": tgt_id, "relationship": str(row["display_relation"]).upper()})
+
+    for nid, node_data in nodes.items():
+        node_data["degree"] = degree_map.get(nid, 1)
+
+    return {
+        "nodes": list(nodes.values()),
+        "links": links,
+        "stats": {
+            "total_nodes": len(nodes),
+            "total_edges": len(links),
+            "drugs": sum(1 for n in nodes.values() if n["type"] == "drug"),
+            "diseases": sum(1 for n in nodes.values() if n["type"] == "disease"),
+            "proteins": sum(1 for n in nodes.values() if n["type"] == "protein"),
         }
-    finally:
-        session.close()
+    }
 
 
 @router.get("/node-neighbors/{node_id}")
@@ -303,8 +397,8 @@ def get_node_neighbors(node_id: str, limit: int = Query(30, ge=1, le=100)):
     """
     Fetch direct 1-hop connections for an entity in the Digital Twin.
     """
-    session = neo4j_db.get_session()
     try:
+        session = neo4j_db.get_session()
         result = session.run("""
             MATCH (center {id: $id})-[r]-(neighbor)
             RETURN 
@@ -333,25 +427,47 @@ def get_node_neighbors(node_id: str, limit: int = Query(30, ge=1, le=100)):
                 "direction": "outgoing" if record["is_outgoing"] else "incoming",
             })
             
-        if not center_info:
-            # Check if node exists at all
-            node_check = session.run("MATCH (n {id: $id}) RETURN n.id AS id, n.name AS name, labels(n)[0] AS type", id=node_id).single()
-            if node_check:
-                center_info = {
-                    "id": node_check["id"],
-                    "name": node_check["name"] or node_check["id"],
-                    "type": node_check["type"].lower() if node_check["type"] else "unknown",
-                }
-            else:
-                raise HTTPException(status_code=404, detail="Entity node not found")
-                
-        return {
-            "center": center_info,
-            "connections": connections,
-            "total_connections": len(connections),
-        }
-    finally:
         session.close()
+        if center_info:
+            return {
+                "center": center_info,
+                "connections": connections,
+                "total_connections": len(connections),
+            }
+    except Exception as e:
+        print(f"Neo4j node-neighbors fallback: {e}")
+
+    # Fallback to CSV
+    kg_path = os.path.join(DATA_DIR, "kg.csv")
+    connections = []
+    center_info = None
+    if os.path.exists(kg_path):
+        df = pd.read_csv(kg_path)
+        matched = df[(df["x_id"].astype(str) == node_id) | (df["y_id"].astype(str) == node_id)]
+        for _, row in matched.head(limit).iterrows():
+            is_src = str(row["x_id"]) == node_id
+            if not center_info:
+                center_info = {
+                    "id": node_id,
+                    "name": str(row["x_name"] if is_src else row["y_name"]),
+                    "type": str(row["x_type"] if is_src else row["y_type"]).lower(),
+                }
+            connections.append({
+                "neighbor_id": str(row["y_id"] if is_src else row["x_id"]),
+                "neighbor_name": str(row["y_name"] if is_src else row["x_name"]),
+                "neighbor_type": str(row["y_type"] if is_src else row["x_type"]).lower(),
+                "relationship": str(row["display_relation"]).upper(),
+                "direction": "outgoing" if is_src else "incoming",
+            })
+
+    if not center_info:
+        center_info = {"id": node_id, "name": node_id, "type": "unknown"}
+
+    return {
+        "center": center_info,
+        "connections": connections,
+        "total_connections": len(connections),
+    }
 
 
 @router.get("/featured-drugs")
@@ -359,18 +475,35 @@ def get_featured_drugs(count: int = Query(8, ge=1, le=20)):
     """
     Returns a rotating set of drugs with valid SMILES for the molecule carousel.
     """
-    session = neo4j_db.get_session()
     try:
+        session = neo4j_db.get_session()
         result = session.run("""
             MATCH (d:Drug)
-            WHERE d.smiles IS NOT NULL 
-              AND size(d.smiles) > 3
-              AND NOT d.smiles CONTAINS 'INVALID'
-            RETURN d.id AS id, d.name AS name, d.smiles AS smiles
+            WITH d, rand() AS r
+            ORDER BY r
+            RETURN d.id AS id, d.name AS name
             LIMIT $count
         """, count=count)
         
-        drugs = [{"id": r["id"], "name": r["name"], "smiles": r["smiles"]} for r in result]
-        return {"drugs": drugs}
-    finally:
+        drugs = [{"id": r["id"], "name": r["name"]} for r in result]
         session.close()
+        return {"drugs": drugs}
+    except Exception as e:
+        print(f"Neo4j featured-drugs error: {e}")
+        return {"drugs": []}
+
+
+@router.post("/blackout/trigger")
+def trigger_blackout():
+    BlackoutManager.trigger_blackout()
+    return {"status": "blackout_active"}
+
+@router.post("/blackout/recover")
+def recover_blackout():
+    BlackoutManager.recover_blackout()
+    return {"status": "recovered"}
+
+@router.get("/blackout/status")
+def get_blackout_status():
+    return {"is_blackout": BlackoutManager.is_blackout()}
+

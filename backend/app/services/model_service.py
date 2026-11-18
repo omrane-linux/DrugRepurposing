@@ -18,9 +18,12 @@ _engine: RepurposingEngine | None = None
 def get_engine() -> RepurposingEngine:
     global _engine
     if _engine is None:
+        model_path = os.environ.get("MODEL_PATH", os.path.join(os.path.dirname(__file__), "..", "..", "..", "models", "repurposing_gnn_gat.pth"))
+        conv_type = "sage" if "sage" in model_path.lower() else "gat"
         _engine = RepurposingEngine(
-            model_path=os.environ.get("MODEL_PATH", os.path.join(os.path.dirname(__file__), "..", "..", "..", "models", "repurposing_gnn_gat.pth")),
+            model_path=model_path,
             graph_path=os.environ.get("GRAPH_PATH", os.path.join(os.path.dirname(__file__), "..", "..", "..", "data", "hetero_graph.pt")),
             id_map_path=os.environ.get("ID_MAP_PATH", os.path.join(os.path.dirname(__file__), "..", "..", "..", "data", "id_maps.json")),
+            conv_type=conv_type
         )
     return _engine

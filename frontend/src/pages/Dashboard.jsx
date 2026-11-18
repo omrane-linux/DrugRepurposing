@@ -294,9 +294,13 @@ const MoleculeCarousel = () => {
 
       <div className="flex-1 bg-black/40 rounded-xl overflow-hidden border border-border relative min-h-[280px]">
         <div className="absolute inset-0 pointer-events-none shadow-[inset_0_0_50px_rgba(0,0,0,0.5)] z-10"></div>
-        {loadingMol || !sdfData ? (
+        {loadingMol ? (
           <div className="absolute inset-0 flex items-center justify-center z-0">
             <Activity className="animate-spin text-primary" size={24} />
+          </div>
+        ) : !sdfData ? (
+          <div className="absolute inset-0 flex items-center justify-center z-0 text-gray-400 text-sm italic">
+            {drugs.length === 0 ? "No featured drugs available" : "Structure Unavailable"}
           </div>
         ) : (
           <MoleculeViewer sdfData={sdfData} />

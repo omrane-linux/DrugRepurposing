@@ -8,8 +8,13 @@ from app.workers.celery_app import celery_app
 from app.workers.tasks import predict_task, rank_task
 from app.database.postgres import get_db
 from app.models import PredictionHistory
+from app.services.blackout_manager import BlackoutManager
 
 router = APIRouter(tags=["Prediction"])
+
+import uuid
+
+LOCAL_TASK_STORE = {}
 
 class PredictRequest(BaseModel):
     drug_id: str
@@ -18,22 +23,39 @@ class PredictRequest(BaseModel):
 
 @router.post("/predict")
 def start_predict(req: PredictRequest):
-    task = predict_task.delay(req.drug_id, req.disease_id, req.explain)
-    return {"task_id": task.id}
+    task_id = str(uuid.uuid4())
+    task = predict_task.apply(args=(req.drug_id, req.disease_id, req.explain), task_id=task_id)
+    res_val = task.result if hasattr(task, "result") and task.result is not None else task.get()
+    LOCAL_TASK_STORE[task_id] = res_val
+    return {"task_id": task_id}
+
+@router.get("/rank/{disease_id}")
+def start_rank(disease_id: str, top_k: int = 10):
+    task_id = str(uuid.uuid4())
+    task = rank_task.apply(args=(disease_id, top_k), task_id=task_id)
+    res_val = task.result if hasattr(task, "result") and task.result is not None else task.get()
+    LOCAL_TASK_STORE[task_id] = res_val
+    return {"task_id": task_id}
+
 
 @router.get("/task/{task_id}")
 def get_task(task_id: str, db: Session = Depends(get_db)):
-    result = AsyncResult(task_id, app=celery_app)
+    payload = None
+    if task_id in LOCAL_TASK_STORE:
+        payload = LOCAL_TASK_STORE[task_id]
+    else:
+        result = AsyncResult(task_id, app=celery_app)
+        if result.state == "PENDING":
+            return {"status": "pending", "result": None}
+        if result.state == "FAILURE":
+            raise HTTPException(status_code=500, detail=str(result.result))
+        payload = result.result
 
-    if result.state == "PENDING":
+    if not payload:
         return {"status": "pending", "result": None}
-    if result.state == "FAILURE":
-        raise HTTPException(status_code=500, detail=str(result.result))
-
-    payload = result.result
 
     # Log to Postgres on first successful read
-    if result.state == "SUCCESS" and "drug_id" in payload:
+    if "drug_id" in payload:
         try:
             from app.models.user import User
             
@@ -62,11 +84,23 @@ def get_task(task_id: str, db: Session = Depends(get_db)):
             payload["prediction_id"] = entry.id
         except Exception as e:
             db.rollback()
-            print(f"Warning: Failed to save prediction history: {e}")
+            # The Blackout: Fallback to WAL if DB is wiped/offline
+            print(f"Postgres error while saving prediction: {e}. Writing to WAL.")
+            from datetime import datetime
+            wal_payload = {
+                "id": -1,
+                "user_id": 1,
+                "drug_id": payload["drug_id"],
+                "disease_id": payload["disease_id"],
+                "prediction_score": str(payload["score"]),
+                "ai_rationale": json.dumps(xai_payload),
+                "created_at": datetime.utcnow().isoformat()
+            }
+            BlackoutManager.log_write("save_prediction", wal_payload)
             payload["prediction_id"] = -1
             
     # For rank tasks, payload has "candidates". Let's fetch names.
-    if result.state == "SUCCESS" and "candidates" in payload:
+    if "candidates" in payload:
         try:
             from app.database.neo4j import neo4j_db
             session = neo4j_db.get_session()
@@ -79,14 +113,10 @@ def get_task(task_id: str, db: Session = Depends(get_db)):
             for c in payload["candidates"]:
                 c["drug_name"] = name_map.get(c["drug_id"], c["drug_id"])
         except Exception as e:
-            print(f"Failed to fetch names from Neo4j: {e}")
+            pass
 
     return {"status": "done", "result": payload}
 
-@router.get("/rank/{disease_id}")
-def start_rank(disease_id: str, top_k: int = 10):
-    task = rank_task.delay(disease_id, top_k)
-    return {"task_id": task.id}
 
 @router.get("/explain/{prediction_id}")
 def get_explanation(prediction_id: int, db: Session = Depends(get_db)):
@@ -182,16 +212,38 @@ def get_prediction_history(
     """
     Returns paginated list of all past predictions enriched with drug and disease names from Neo4j.
     """
-    entries = (
-        db.query(PredictionHistory)
-        .order_by(PredictionHistory.created_at.desc())
-        .offset(offset)
-        .limit(limit)
-        .all()
-    )
-    
-    total = db.query(PredictionHistory).count()
-    
+    try:
+        entries = (
+            db.query(PredictionHistory)
+            .order_by(PredictionHistory.created_at.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+        total = db.query(PredictionHistory).count()
+    except Exception as e:
+        print(f"DB Error: {e}. Falling back to WAL.")
+        wal_entries = BlackoutManager.get_wal_entries("save_prediction")
+        total = len(wal_entries)
+        
+        # Paginate WAL entries
+        paginated_wal = wal_entries[offset:offset+limit]
+        
+        entries = []
+        for w in paginated_wal:
+            class DummyEntry: pass
+            de = DummyEntry()
+            de.id = w.get("id", -1)
+            de.drug_id = w.get("drug_id")
+            de.disease_id = w.get("disease_id")
+            de.prediction_score = w.get("prediction_score")
+            de.ai_rationale = w.get("ai_rationale")
+            de.created_at = None
+            if w.get("created_at"):
+                from datetime import datetime
+                de.created_at = datetime.fromisoformat(w["created_at"])
+            entries.append(de)
+            
     if not entries:
         return {"total": total, "history": []}
         

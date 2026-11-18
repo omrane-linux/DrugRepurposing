@@ -209,9 +209,14 @@ const PredictionNew = () => {
     // 2. Fetch 3D Molecule structure
     try {
       const molData = await getDrugStructure(candidate.drug_id);
-      setMolecule(molData.sdf_data);
+      if (molData && molData.sdf_data) {
+        setMolecule(molData.sdf_data);
+      } else {
+        setMolecule("error");
+      }
     } catch (err) {
       console.error("Molecule fetch error for", candidate.drug_id, err);
+      setMolecule("error");
     }
   };
 
@@ -494,7 +499,13 @@ const PredictionNew = () => {
                         <span className="text-[10px] text-muted-foreground font-mono">{selectedCandidate.drug_id}</span>
                       </div>
                       <div className="flex-1 relative w-full h-full bg-black/40 overflow-hidden">
-                        {!molecule ? (
+                        {molecule === "error" ? (
+                           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+                             <Dna className="opacity-30 mb-1 text-cyan-400" size={24} />
+                             <span className="text-xs font-semibold">Structure Unavailable</span>
+                             <span className="text-[10px] max-w-[200px] text-center">3D molecular conformer could not be generated for this compound.</span>
+                           </div>
+                        ) : !molecule ? (
                            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
                              <Activity className="animate-spin text-primary" size={22} />
                              <span className="text-xs">Generating 3D Conformer...</span>
@@ -525,7 +536,7 @@ const PredictionNew = () => {
                     )}
 
                     {/* Multi-Hop Reasoning Pathways */}
-                    {explanation && explanation.paths && explanation.paths.length > 0 && (
+                    {explanation && explanation.paths && explanation.paths.length > 0 ? (
                       <div className="p-4 bg-card border border-border rounded-xl space-y-3 shadow-sm">
                         <div className="flex justify-between items-center pb-2 border-b border-border">
                           <h3 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
@@ -590,7 +601,15 @@ const PredictionNew = () => {
                           })}
                         </div>
                       </div>
-                    )}
+                    ) : explanation ? (
+                      <div className="p-5 bg-card border border-dashed border-border rounded-xl flex flex-col items-center justify-center text-center text-muted-foreground min-h-[160px] shadow-sm">
+                        <Network className="opacity-30 mb-2.5 text-primary" size={26} />
+                        <p className="text-xs font-bold text-foreground">Latent Topological Discovery</p>
+                        <p className="text-[11px] mt-1.5 max-w-sm leading-relaxed">
+                          This candidate was surfaced via deep embedding similarities rather than known discrete targets. The AI identified strong geometric alignment in the latent space, but explicit structural mechanistic pathways are currently unmapped for this compound in the PrimeKG database.
+                        </p>
+                      </div>
+                    ) : null}
                   </div>
                 )}
 
@@ -621,6 +640,14 @@ const PredictionNew = () => {
                             <p className="text-[10px] text-muted-foreground">{target.role}</p>
                           </div>
                         ))}
+                      </div>
+                    ) : explanation ? (
+                      <div className="p-5 bg-card border border-dashed border-border rounded-xl flex flex-col items-center justify-center text-center text-muted-foreground min-h-[160px] shadow-sm">
+                          <Dna className="opacity-30 mb-2.5 text-cyan-400" size={26} />
+                          <p className="text-xs font-bold text-foreground">No Direct Targets Mapped</p>
+                          <p className="text-[11px] mt-1.5 max-w-sm leading-relaxed">
+                            This candidate lacks explicit molecular targets in the underlying knowledge graph. Predictions are based on wider topological embeddings rather than direct protein-binding attributions.
+                          </p>
                       </div>
                     ) : (
                       <p className="text-xs text-muted-foreground italic py-2">Select a candidate to calculate target attributions.</p>

@@ -113,8 +113,9 @@ def build_hetero_data(data_dir: str = "data", drug_embedding_npz: str = "data/dr
     data["protein"].x = protein_feats
 
     def to_edge_index(df, src_col, dst_col, src_map, dst_map):
-        src = df[src_col].map(src_map).to_numpy()
-        dst = df[dst_col].map(dst_map).to_numpy()
+        valid_df = df[df[src_col].isin(src_map) & df[dst_col].isin(dst_map)]
+        src = valid_df[src_col].map(src_map).to_numpy()
+        dst = valid_df[dst_col].map(dst_map).to_numpy()
         return torch.tensor(np.stack([src, dst]), dtype=torch.long)
 
     data["drug", "targets", "protein"].edge_index = to_edge_index(

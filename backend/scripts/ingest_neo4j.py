@@ -13,7 +13,7 @@ def ingest_data():
         auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD)
     )
     
-    data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data")
+    data_dir = "/app/data"
 
     with driver.session() as session:
         print("Clearing existing data...")

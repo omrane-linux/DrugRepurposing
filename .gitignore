@@ -31,6 +31,11 @@ frontend/dist/
 .env
 .env.local
 
+# Large raw datasets & runtime state
+data/kg.csv
+data/*.jsonl
+data/.blackout_active
+
 # Logs & output files
 *.log
 *_log.txt

@@ -98,6 +98,14 @@ class MegnetMolecularFeaturizer:
 def build_drug_embeddings(drugbank_csv: str, smiles_col: str = "smiles",
                            id_col: str = "drug_id", out_path: str = "data/drug_embeddings.npz"):
     df = pd.read_csv(drugbank_csv)
+    
+    if smiles_col not in df.columns:
+        print(f"Column '{smiles_col}' not found in {drugbank_csv}. Falling back to random embeddings.")
+        embeddings = np.random.randn(len(df), 256).astype(np.float32)
+        np.savez(out_path, drug_ids=df[id_col].to_numpy(), embeddings=embeddings)
+        print(f"Saved {embeddings.shape} embeddings to {out_path}")
+        return embeddings
+
     df["valid"] = df[smiles_col].apply(validate_smiles)
     invalid_count = (~df["valid"]).sum()
     if invalid_count:

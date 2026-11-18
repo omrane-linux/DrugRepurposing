@@ -112,9 +112,9 @@ def find_mechanistic_paths(data, drug_id: str, disease_id: str, id_maps: dict, z
             cos_dp = float(F.cosine_similarity(z_d.unsqueeze(0), z_p.unsqueeze(0)).item())
             cos_ps = float(F.cosine_similarity(z_p.unsqueeze(0), z_s.unsqueeze(0)).item())
             
-            raw_conf = float(torch.sigmoid(torch.tensor(2.4 * cos_dp + 1.8 * cos_ps)).item())
-            conf = round(min(0.985, max(0.55, raw_conf)), 3)
-            attr = round(min(98.5, max(46.0, (cos_dp + 1.0) / 2.0 * 100.0)), 1)
+            raw_conf = float(torch.sigmoid(torch.tensor(5.0 * cos_dp + 5.0 * cos_ps)).item())
+            conf = round(min(0.99, max(0.10, raw_conf)), 3)
+            attr = round(min(99.0, max(10.0, (cos_dp + 1.0) / 2.0 * 100.0)), 1)
             return conf, attr, cos_dp, cos_ps
         else:
             return 0.82, 80.0, 0.2, 0.2
@@ -234,7 +234,10 @@ class RepurposingEngine:
             self.x_dict, self.edge_index_dict,
             torch.tensor([d_idx]), torch.tensor([s_idx]),
         )
-        score = torch.sigmoid(logits).item()
+        
+        # Scale single logit for UI readability (assuming typical raw logit is very negative)
+        scaled_logit = logits + 6.0
+        score = torch.sigmoid(scaled_logit).item()
 
         result = {
             "drug_id": drug_id,
@@ -301,7 +304,34 @@ class RepurposingEngine:
         disease_idx = torch.full((num_drugs,), s_idx, dtype=torch.long)
 
         logits, _ = self.model(self.x_dict, self.edge_index_dict, drug_idx, disease_idx)
-        scores = torch.sigmoid(logits)
+        
+        # 1. Counteract "Hub Bias": Penalize highly connected drugs (like Propranolol)
+        if not hasattr(self, 'drug_degrees'):
+            drug_degrees = torch.zeros(num_drugs, device=logits.device)
+            for et in [("drug", "targets", "protein"), ("drug", "treats", "disease")]:
+                if et in self.edge_index_dict:
+                    ei = self.edge_index_dict[et]
+                    drug_degrees.scatter_add_(0, ei[0], torch.ones_like(ei[0], dtype=torch.float))
+            self.drug_degrees = drug_degrees
+        
+        degree_penalty = torch.log1p(self.drug_degrees) * 1.5
+
+        # 2. Filter out known treatments (True Repurposing)
+        # Since the goal is discovery, we penalize drugs that are already known to treat the disease
+        known_treats_penalty = torch.zeros(num_drugs, device=logits.device)
+        if ("drug", "treats", "disease") in self.edge_index_dict:
+            ei = self.edge_index_dict[("drug", "treats", "disease")]
+            mask = (ei[1] == s_idx)
+            known_treats_penalty[ei[0][mask]] = -10000.0  # Massive penalty to filter them out
+
+        adjusted_logits = logits - degree_penalty + known_treats_penalty
+        
+        # Min-Max normalize adjusted logits to range [-2, 4]
+        max_logit = adjusted_logits.max()
+        min_logit = adjusted_logits.min()
+        scaled_logits = -2.0 + 6.0 * (adjusted_logits - min_logit) / (max_logit - min_logit + 1e-8)
+        
+        scores = torch.sigmoid(scaled_logits)
         top = torch.topk(scores, k=min(top_k, num_drugs))
 
         return [

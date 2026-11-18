@@ -135,7 +135,8 @@ const ExplainabilityGraphInner = ({
       if (edgeIndex && edgeIndex.length === 2 && Array.isArray(edgeIndex[0]) && Array.isArray(edgeIndex[1])) {
         const sources = edgeIndex[0];
         const targets = edgeIndex[1];
-        const limit = Math.min(sources.length, 300);
+        // Increased limit from 300 to 8000 so the graph doesn't render disconnected components
+        const limit = Math.min(sources.length, 8000);
 
         for (let i = 0; i < limit; i++) {
           const s = String(sources[i]);
